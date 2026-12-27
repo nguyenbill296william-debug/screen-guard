@@ -1,0 +1,88 @@
+name: Build & Package MSIX
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional 4-part MSIX version override (e.g. 2.0.1.0)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-msix:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Create virtual environment & install dependencies
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install --disable-pip-version-check --upgrade pip
+          .\.venv\Scripts\python.exe -m pip install --disable-pip-version-check -r requirements-dev.txt
+
+      - name: Run unit tests
+        shell: pwsh
+        run: |
+          .\.venv\Scripts\python.exe -m pytest -v
+
+      - name: Build --onedir bundle & Store-ready MSIX
+        shell: pwsh
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+          MSIX_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          .\.venv\Scripts\python.exe source\build\make_icon.py
+          .\.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --distpath dist --workpath source\build\work source\build\ScreenGuard.spec
+          powershell -NoProfile -ExecutionPolicy Bypass -File msix\build_msix.ps1 -SkipPyInstaller
+
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        run: |
+          $msix = Get-ChildItem msix\out\*.msix | Select-Object -First 1
+          $hash = (Get-FileHash -Algorithm SHA256 $msix.FullName).Hash.ToLower()
+          "$hash  $($msix.Name)" | Out-File -Encoding ascii msix\out\SHA256SUMS.txt
+          Get-Content msix\out\SHA256SUMS.txt
+
+      - name: Upload MSIX build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScreenGuard-MSIX-x64
+          path: |
+            msix/out/*.msix
+            msix/out/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub Release on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $files = Get-ChildItem msix\out\*.msix, msix\out\SHA256SUMS.txt | ForEach-Object { $_.FullName }
+          gh release create $tag $files `
+            --title "Screen Guard $tag" `
+            --notes "Unsigned Store-ready MSIX package for Microsoft Partner Center submission. For end users on Windows 10/11 (including with Smart App Control enabled), install the Microsoft-signed release from the Microsoft Store." `
+            --generate-notes

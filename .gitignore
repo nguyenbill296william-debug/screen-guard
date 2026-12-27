@@ -1,0 +1,35 @@
+# Python & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+source/.buildenv/
+
+# Build & packaging outputs
+/build/
+dist/
+source/build/work/
+source/build/build_log.txt
+source/dist/
+msix/staging/
+msix/out/
+msix/assets/
+.tools/
+
+# Local legacy release archives & unsigned binaries
+/ScreenGuard.exe
+/ScreenGuard.zip
+*.msix
+*.msixbundle
+*.appx
+*.pfx
+*.cer
+
+# Local signing / private publisher overrides
+msix/msix_config.local.json
+
+# Test & IDE caches
+.pytest_cache/
+.vscode/
+.idea/
+*.log
